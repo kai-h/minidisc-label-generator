@@ -3,6 +3,9 @@
 A static web app for laying out printable MiniDisc labels on an A4 sheet with crop marks and bleed.
 This app does not collect any data, and all processing is done in your browser.
 
+## Launch the web app here:
+<https://minidisc-labels.kaih.au>
+
 You can also download the source code to run it locally:
 
 ## Run Locally
