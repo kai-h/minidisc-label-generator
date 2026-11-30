@@ -20,6 +20,7 @@
         </div>
         <div class="export-actions">
           <button id="print-pdf" class="primary" type="button" title="Export PDF">Export PDF</button>
+          <button id="download-png" class="hidden" type="button">Export PNG (300 dpi)</button>
           <button id="download-svg" type="button">Export SVG</button>
           <button id="save-project" type="button">Save Project</button>
           <button id="load-project" type="button">Load Project</button>
@@ -28,13 +29,22 @@
         <section class="control-section">
           <h2>Sheet</h2>
           <label>
+            Printer layout
+            <select id="sheet-layout">
+              <option value="a4" selected>A4 sheet</option>
+              <option value="selphy-postcard">Canon Selphy CP1500: Postcard (all parts)</option>
+              <option value="selphy-square">Canon Selphy CP1500: Square label (disc + spine)</option>
+            </select>
+            <span id="layout-hint" class="hint hidden"></span>
+          </label>
+          <label id="sheet-mode-field">
             Sheet content
             <select id="sheet-mode">
               <option value="repeat">Full sheet of this label</option>
               <option value="multiple" selected>Multiple labels from list</option>
             </select>
           </label>
-          <label>
+          <label id="copies-field">
             Copies per A4 sheet
             <select id="copies">
               <option value="1">1-up</option>
@@ -262,7 +272,7 @@
       <section class="preview-wrap" aria-label="A4 print preview">
         <div class="preview-toolbar">
           <span>SVG preview</span>
-          <span>100% print scale on A4</span>
+          <span id="preview-scale">100% print scale on A4</span>
         </div>
         <div id="sheet-host" class="sheet-host"></div>
       </section>

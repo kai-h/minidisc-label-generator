@@ -1,5 +1,14 @@
 const PT_TO_MM = 0.352777778;
-const PAGE = { width: 210, height: 297 };
+const LAYOUTS = {
+  a4: { width: 210, height: 297, suffix: "", scaleCheck: { x: 8, y: 288, width: 50 }, cropMarks: true },
+  "selphy-postcard": { width: 148, height: 100, suffix: "-selphy-postcard", scaleCheck: { x: 80, y: 94, width: 50 }, cropMarks: true },
+  "selphy-square": { width: 54, height: 54, suffix: "-selphy-square", scaleCheck: null, cropMarks: false },
+};
+const SELPHY_DPI = 300;
+const mmToPx = (mm) => Math.round((mm / 25.4) * SELPHY_DPI);
+const SQUARE_GAP = 3;
+const POSTCARD_MARGIN = 8;
+const POSTCARD_DISC_X = 90;
 const BLEED = 2;
 const IMAGE_BLEED = 1;
 const SPINE_BLEED = 0.5;
@@ -10,7 +19,6 @@ const SPINE_CROP_LEN = 1.1;
 const CROP_STROKE = 0.5 * PT_TO_MM;
 const J_CARD_SCORE_Y = 5;
 const CASE_ROW_GAP = 5;
-const SCALE_CHECK = { x: 8, y: 288, width: 50 };
 
 const labelSizes = {
   disc: { width: 36.7, height: 55.7, chamfer: 1.5 },
@@ -135,6 +143,11 @@ const LOGO_CONTROL_IDS = new Set(["logo-style", "logo-corner", "logo-disc", "log
 
 const sheetHost = document.getElementById("sheet-host");
 
+const activeLayoutName = () => controls["sheet-layout"].value;
+const activeLayout = () => LAYOUTS[activeLayoutName()] || LAYOUTS.a4;
+const isSelphy = () => activeLayoutName() !== "a4";
+const activeCount = () => (isSelphy() ? 1 : Number(controls.copies.value));
+
 const escapeXml = (value) =>
   String(value)
     .replaceAll("&", "&amp;")
@@ -234,7 +247,7 @@ function saveSelectedLabel() {
 
 function labelForCopy(index) {
   saveSelectedLabel();
-  if (controls["sheet-mode"].value !== "multiple") return state.labels[state.selectedIndex];
+  if (isSelphy() || controls["sheet-mode"].value !== "multiple") return state.labels[state.selectedIndex];
   return state.labels[index % state.labels.length] || state.labels[0];
 }
 
@@ -337,7 +350,18 @@ function caseHeightFor(labelConfig) {
 }
 
 function sheetCopies(labelConfigs = []) {
-  const count = Number(controls.copies.value);
+  if (activeLayoutName() === "selphy-square") return [{}];
+  if (activeLayoutName() === "selphy-postcard") {
+    const spineY = POSTCARD_MARGIN + caseHeightFor(labelConfigs[0]) + POSTCARD_MARGIN;
+    return [
+      {
+        case: labelAt("case", POSTCARD_MARGIN, POSTCARD_MARGIN),
+        spine: { ...labelAt("spine", POSTCARD_MARGIN, spineY), rotated: false },
+        disc: labelAt("disc", POSTCARD_DISC_X, POSTCARD_MARGIN),
+      },
+    ];
+  }
+  const count = activeCount();
   const caseXs = [8, 86];
   const discMainYs = [8, 73, 138, 203];
   const discBottomXs = [83, 124, 165, 165];
@@ -372,6 +396,7 @@ function sheetCopies(labelConfigs = []) {
 }
 
 function cropMarks(label, includeChamfer = false, gap = CROP_GAP, length = CROP_LEN, chamferStroke = "") {
+  if (!activeLayout().cropMarks) return "";
   const left = label.x;
   const right = label.x + label.width;
   const top = label.y;
@@ -590,7 +615,9 @@ function renderSpine(label, labelConfig) {
 }
 
 function renderScaleCheck() {
-  const { x, y, width } = SCALE_CHECK;
+  const check = activeLayout().scaleCheck;
+  if (!check) return "";
+  const { x, y, width } = check;
   const ticks = Array.from({ length: 6 }, (_, index) => {
     const tickX = x + index * 10;
     const tickHeight = index === 0 || index === 5 ? 4 : 2.5;
@@ -604,13 +631,44 @@ function renderScaleCheck() {
   </g>`;
 }
 
+// Everything prints at 100%. The 55.7 mm disc label is centred and loses ~0.85 mm top and bottom; the 59 mm
+// spine strip runs vertically beside it from the top edge, so its last ~5 mm falls off the 54 mm square.
+function renderSquareContents(labelConfig) {
+  const { disc, spine } = labelSizes;
+  const side = activeLayout().width;
+  const ox = (side - (disc.width + SQUARE_GAP + spine.height)) / 2;
+  const discLabel = labelAt("disc", ox, (side - disc.height) / 2);
+  const spineRight = ox + disc.width + SQUARE_GAP + spine.height;
+  const spineLabel = { ...labelAt("spine", spineRight - spine.width, 0), rotated: true };
+  return `${renderDisc(discLabel, 0, labelConfig)}${renderSpine(spineLabel, labelConfig)}`;
+}
+
+function syncPrintPage() {
+  const { width, height } = activeLayout();
+  let style = document.getElementById("print-page-style");
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "print-page-style";
+    document.head.appendChild(style);
+  }
+  style.textContent = `@media print { @page { size: ${width}mm ${height}mm; margin: 0; } .sheet-host, .sheet-host svg { width: ${width}mm; height: ${height}mm; } }`;
+}
+
 function renderSheet() {
-  const count = Number(controls.copies.value);
+  const PAGE = activeLayout();
+  const count = activeCount();
   const labelConfigs = Array.from({ length: count }, (_, index) => labelForCopy(index));
   const copies = sheetCopies(labelConfigs);
-  const cases = copies.map((copy, index) => renderCase(copy.case, index, labelConfigs[index])).join("");
-  const spines = copies.map((copy, index) => renderSpine(copy.spine, labelConfigs[index])).join("");
-  const discs = copies.map((copy, index) => renderDisc(copy.disc, index, labelConfigs[index])).join("");
+  let artwork;
+  if (activeLayoutName() === "selphy-square") {
+    artwork = renderSquareContents(labelConfigs[0]);
+  } else {
+    const cases = copies.map((copy, index) => renderCase(copy.case, index, labelConfigs[index])).join("");
+    const spines = copies.map((copy, index) => renderSpine(copy.spine, labelConfigs[index])).join("");
+    const discs = copies.map((copy, index) => renderDisc(copy.disc, index, labelConfigs[index])).join("");
+    artwork = cases + spines + discs;
+  }
+  syncPrintPage();
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE.width}mm" height="${PAGE.height}mm" viewBox="0 0 ${PAGE.width} ${PAGE.height}">
     <style>
@@ -621,9 +679,7 @@ function renderSheet() {
       text { dominant-baseline: alphabetic; }
     </style>
     <rect width="${PAGE.width}" height="${PAGE.height}" fill="#fff" />
-    ${cases}
-    ${spines}
-    ${discs}
+    ${artwork}
     ${renderScaleCheck()}
   </svg>`;
   sheetHost.innerHTML = svg;
@@ -632,7 +688,22 @@ function renderSheet() {
 
 function syncSheetMode() {
   const labelSetField = document.getElementById("label-set-field");
-  labelSetField.classList.toggle("hidden", controls["sheet-mode"].value !== "multiple");
+  const selphy = isSelphy();
+  labelSetField.classList.toggle("hidden", !selphy && controls["sheet-mode"].value !== "multiple");
+  document.getElementById("sheet-mode-field").classList.toggle("hidden", selphy);
+  document.getElementById("copies-field").classList.toggle("hidden", selphy);
+  document.getElementById("download-png").classList.toggle("hidden", !selphy);
+  const { width, height } = activeLayout();
+  document.getElementById("preview-scale").textContent = selphy
+    ? `100% print scale, ${width} x ${height} mm`
+    : "100% print scale on A4";
+  const pxSize = `${mmToPx(width)} x ${mmToPx(height)} px`;
+  const hint = document.getElementById("layout-hint");
+  hint.classList.toggle("hidden", !selphy);
+  hint.textContent = {
+    "selphy-postcard": `Prints the case label, disc label and spine for the label selected under Editing label. 300 dpi: ${pxSize}.`,
+    "selphy-square": `Prints the disc label and a vertical spine strip for the label selected under Editing label, at 100% scale. The disc label is trimmed ~0.85 mm top and bottom and the last ~5 mm of the spine is cropped to fit the 54 mm square. 300 dpi: ${pxSize}.`,
+  }[activeLayoutName()] || "";
   syncLabelPicker();
 }
 
@@ -840,7 +911,83 @@ async function downloadSvg() {
   const labelConfigs = sheetCopies().map((_, index) => labelForCopy(index));
   const preparedSvg = await prepareSvgForExport(svg, { embedFonts: true, labelConfigs });
   const contents = new XMLSerializer().serializeToString(preparedSvg);
-  download("minidisc-labels.svg", contents, "image/svg+xml");
+  download(`minidisc-labels${activeLayout().suffix}.svg`, contents, "image/svg+xml");
+}
+
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+// Inserts a pHYs chunk (pixels per metre) straight after IHDR so the PNG reports its print resolution.
+async function setPngDpi(blob, dpi) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const pixelsPerMetre = Math.round(dpi / 0.0254);
+  const chunk = new Uint8Array(21);
+  const view = new DataView(chunk.buffer);
+  view.setUint32(0, 9);
+  chunk.set([0x70, 0x48, 0x59, 0x73], 4);
+  view.setUint32(8, pixelsPerMetre);
+  view.setUint32(12, pixelsPerMetre);
+  chunk[16] = 1;
+  view.setUint32(17, crc32(chunk.subarray(4, 17)));
+  const ihdrEnd = 8 + 25;
+  const withoutPhys = [];
+  // Drop any existing pHYs chunk first.
+  let offset = ihdrEnd;
+  const parts = [bytes.subarray(0, ihdrEnd), chunk];
+  while (offset < bytes.length) {
+    const length = new DataView(bytes.buffer, bytes.byteOffset + offset).getUint32(0);
+    const type = String.fromCharCode(...bytes.subarray(offset + 4, offset + 8));
+    const end = offset + 12 + length;
+    if (type !== "pHYs") withoutPhys.push(bytes.subarray(offset, end));
+    offset = end;
+  }
+  return new Blob([...parts, ...withoutPhys], { type: "image/png" });
+}
+
+async function downloadPng() {
+  renderSheet();
+  const svg = sheetHost.querySelector("svg");
+  if (!svg) return;
+  const { width, height, suffix } = activeLayout();
+  const labelConfigs = sheetCopies().map((_, index) => labelForCopy(index));
+  const button = document.getElementById("download-png");
+  const previousText = button.textContent;
+  button.textContent = "...";
+  button.disabled = true;
+
+  try {
+    const preparedSvg = await prepareSvgForExport(svg, { embedFonts: true, labelConfigs });
+    const svgUrl = URL.createObjectURL(
+      new Blob([new XMLSerializer().serializeToString(preparedSvg)], { type: "image/svg+xml" }),
+    );
+    const image = await loadImage(svgUrl);
+    URL.revokeObjectURL(svgUrl);
+    const canvas = document.createElement("canvas");
+    canvas.width = mmToPx(width);
+    canvas.height = mmToPx(height);
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const pngBlob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    const blob = await setPngDpi(pngBlob, SELPHY_DPI);
+    downloadBlob(`minidisc-labels${suffix}.png`, blob);
+  } catch (error) {
+    console.error(error);
+    window.alert("PNG export failed.");
+  } finally {
+    button.textContent = previousText;
+    button.disabled = false;
+  }
 }
 
 async function downloadPdf() {
@@ -861,17 +1008,18 @@ async function downloadPdf() {
   button.disabled = true;
 
   try {
+    const page = activeLayout();
     const pdf = new jsPDF({
-      orientation: "portrait",
+      orientation: page.width > page.height ? "landscape" : "portrait",
       unit: "mm",
-      format: "a4",
+      format: [page.width, page.height],
       compress: true,
       hotfixes: ["px_scaling"],
     });
     await registerPdfFonts(pdf, labelConfigs);
     const pdfSvg = await prepareSvgForExport(svg, { rasterizeImages: true });
-    await svg2pdf(pdfSvg, pdf, { x: 0, y: 0, width: PAGE.width, height: PAGE.height });
-    downloadBlob("minidisc-labels.pdf", pdf.output("blob"));
+    await svg2pdf(pdfSvg, pdf, { x: 0, y: 0, width: page.width, height: page.height });
+    downloadBlob(`minidisc-labels${page.suffix}.pdf`, pdf.output("blob"));
   } catch (error) {
     console.error(error);
     window.print();
@@ -902,6 +1050,7 @@ function projectData() {
     version: 1,
     exportedAt: new Date().toISOString(),
     sheet: {
+      layout: controls["sheet-layout"].value,
       mode: controls["sheet-mode"].value,
       copies: controls.copies.value,
       selectedIndex: state.selectedIndex,
@@ -947,6 +1096,7 @@ async function loadProjectFile(event) {
     state.labels = project.labels.map((labelConfig, index) => normalizeProjectLabel(labelConfig, index, project.logo));
     state.selectedIndex = Math.min(Math.max(Number(project.sheet?.selectedIndex) || 0, 0), state.labels.length - 1);
 
+    controls["sheet-layout"].value = LAYOUTS[project.sheet?.layout] ? project.sheet.layout : "a4";
     controls["sheet-mode"].value = project.sheet?.mode || "multiple";
     controls.copies.value = project.sheet?.copies || "6";
 
@@ -1040,6 +1190,11 @@ document.querySelectorAll("input, select, textarea").forEach((el) => {
 });
 
 controls["sheet-mode"].addEventListener("change", syncSheetMode);
+controls["sheet-layout"].addEventListener("change", syncSheetMode);
+
+document.getElementById("download-png").addEventListener("click", () => {
+  downloadPng();
+});
 
 document.getElementById("download-svg").addEventListener("click", () => {
   downloadSvg();

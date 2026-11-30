@@ -1,6 +1,6 @@
 # MiniDisc Label Generator
 
-A static web app for laying out printable MiniDisc labels on an A4 sheet with crop marks and bleed.
+A static web app for laying out printable MiniDisc labels on an A4 sheet with crop marks and bleed, or on Canon Selphy CP1500 postcard (148 x 100 mm) and square label (54 x 54 mm) pages at 300 dpi.
 This app does not collect any data, and all processing is done in your browser.
 
 ## Launch the web app here:
