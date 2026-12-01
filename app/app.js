@@ -409,7 +409,7 @@ function sheetCopies(labelConfigs = []) {
   });
 }
 
-function cropMarks(label, includeChamfer = false, gap = CROP_GAP, length = CROP_LEN, chamferStroke = "") {
+function cropMarks(label, includeChamfer = false, gap = CROP_GAP, length = CROP_LEN) {
   if (!activeLayout().cropMarks) return "";
   const left = label.x;
   const right = label.x + label.width;
@@ -429,12 +429,17 @@ function cropMarks(label, includeChamfer = false, gap = CROP_GAP, length = CROP_
     .map(([x1, y1, x2, y2]) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" />`)
     .join("");
 
-  const chamferStyle = chamferStroke ? ` style="stroke: ${chamferStroke};"` : "";
-  const chamfer = includeChamfer
-    ? `<line x1="${label.x}" y1="${label.y + label.chamfer}" x2="${label.x + label.chamfer}" y2="${label.y}"${chamferStyle} />`
+  // The 45 degree corner cut is marked by two ticks in the margin, where the cut line meets the left and top edges.
+  const chamferMarks = includeChamfer
+    ? [
+        [label.x - gap, label.y + label.chamfer, label.x - gap - length, label.y + label.chamfer],
+        [label.x + label.chamfer, label.y - gap, label.x + label.chamfer, label.y - gap - length],
+      ]
+        .map(([x1, y1, x2, y2]) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" />`)
+        .join("")
     : "";
 
-  return `<g class="crop-marks">${lines}${chamfer}</g>`;
+  return `<g class="crop-marks">${lines}${chamferMarks}</g>`;
 }
 
 function jCardFoldMarks(label) {
@@ -526,7 +531,14 @@ function textWidth(text, size, weight, font) {
 
 // Draws one line of text that must stay between minX and right. If it's too long it first slides left towards
 // minX, then shrinks (down to minScale of the nominal size), and finally truncates with an ellipsis.
-function fitText(text, labelConfig, { x, minX = x, right, y, size, weight = "normal", fill, minScale = 0.6, attrs = "" }) {
+function fitText(text, labelConfig, options) {
+  const { left, fontSize, line } = measureFit(text, labelConfig, options);
+  const { y, weight = "normal", fill, attrs = "" } = options;
+  const weightAttr = weight === "bold" ? ' font-weight="bold"' : "";
+  return `<text x="${left}" y="${y}" fill="${fill}" font-family=${fontStack(labelConfig)} font-size="${fontSize}"${weightAttr}${attrs}>${escapeXml(line)}</text>`;
+}
+
+function measureFit(text, labelConfig, { x, minX = x, right, size, weight = "normal", minScale = 0.6 }) {
   const font = labelConfig.font;
   let left = x;
   let fontSize = size;
@@ -544,8 +556,7 @@ function fitText(text, labelConfig, { x, minX = x, right, y, size, weight = "nor
     if (line !== text) line += "\u2026";
   }
 
-  const weightAttr = weight === "bold" ? ' font-weight="bold"' : "";
-  return `<text x="${left}" y="${y}" fill="${fill}" font-family=${fontStack(labelConfig)} font-size="${fontSize}"${weightAttr}${attrs}>${escapeXml(line)}</text>`;
+  return { left, fontSize, line };
 }
 
 function renderDisc(label, copyIndex, labelConfig) {
@@ -567,9 +578,16 @@ function renderDisc(label, copyIndex, labelConfig) {
 
   if (layout !== "full") {
     const fit = { minX: label.x + 1, right: label.x + label.width - 1.2, fill: text };
-    body += fitText(labelConfig.album, labelConfig, { ...fit, x: label.x + 2.2, y: label.y + 5.7, size: 3.4, weight: "bold" });
+    const title = { ...fit, x: label.x + 2.2, size: 3.4, weight: "bold" };
+    // Both title lines share a left edge: if either has to slide left to fit, the other follows it.
+    const titleLeft = Math.min(
+      measureFit(labelConfig.album, labelConfig, title).left,
+      labelConfig.albumLine2 ? measureFit(labelConfig.albumLine2, labelConfig, title).left : title.x,
+    );
+    const alignedTitle = { ...title, x: titleLeft, minX: titleLeft };
+    body += fitText(labelConfig.album, labelConfig, { ...alignedTitle, y: label.y + 5.7 });
     if (labelConfig.albumLine2) {
-      body += fitText(labelConfig.albumLine2, labelConfig, { ...fit, x: label.x + 2.2, y: label.y + 9.2, size: 3.4, weight: "bold" });
+      body += fitText(labelConfig.albumLine2, labelConfig, { ...alignedTitle, y: label.y + 9.2 });
     }
     body += fitText(labelConfig.artist, labelConfig, { ...fit, x: label.x + 2.2, y: label.y + label.height - 6.2, size: 2.6, weight: "bold" });
     body += fitText(labelConfig.year, labelConfig, { ...fit, x: label.x + 2.2, y: label.y + label.height - 2.6, size: 2.2 });
@@ -577,8 +595,7 @@ function renderDisc(label, copyIndex, labelConfig) {
 
   body += logoUse(label, "disc", labelConfig);
 
-  const chamferStroke = colorLuminance(bg) < 0.45 ? "#ffffff" : "";
-  return `<clipPath id="${clipId}"><path d="${path}" /></clipPath><g>${body}</g>${cropMarks(label, true, CROP_GAP, CROP_LEN, chamferStroke)}`;
+  return `<clipPath id="${clipId}"><path d="${path}" /></clipPath><g>${body}</g>${cropMarks(label, true)}`;
 }
 
 function renderCase(label, copyIndex, labelConfig) {
