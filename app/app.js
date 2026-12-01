@@ -1,9 +1,4 @@
 const PT_TO_MM = 0.352777778;
-const LAYOUTS = {
-  a4: { width: 210, height: 297, suffix: "", scaleCheck: { x: 8, y: 288, width: 50 }, cropMarks: true },
-  "selphy-postcard": { width: 148, height: 100, suffix: "-selphy-postcard", scaleCheck: { x: 80, y: 94, width: 50 }, cropMarks: true },
-  "selphy-square": { width: 54, height: 54, suffix: "-selphy-square", scaleCheck: null, cropMarks: false },
-};
 const SELPHY_DPI = 300;
 const mmToPx = (mm) => Math.round((mm / 25.4) * SELPHY_DPI);
 const SQUARE_GAP = 3;
@@ -17,6 +12,13 @@ const SPINE_CROP_GAP = 0.8;
 const CROP_LEN = 2.5;
 const SPINE_CROP_LEN = 1.1;
 const CROP_STROKE = 0.5 * PT_TO_MM;
+// Dye-sub prints are rasterised at 300 dpi, so marks need a real physical width (0.25 mm is about 3 px) and a dark colour.
+const SELPHY_MARK_STROKE = "stroke: #333; stroke-width: 0.25;";
+const LAYOUTS = {
+  a4: { width: 210, height: 297, suffix: "", scaleCheck: { x: 8, y: 288, width: 50 }, cropMarks: true, markStroke: `stroke: #8f969c; stroke-width: ${CROP_STROKE}; vector-effect: non-scaling-stroke;` },
+  "selphy-postcard": { width: 148, height: 100, suffix: "-selphy-postcard", scaleCheck: { x: 80, y: 94, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
+  "selphy-square": { width: 54, height: 54, suffix: "-selphy-square", scaleCheck: null, cropMarks: false, markStroke: SELPHY_MARK_STROKE },
+};
 const J_CARD_SCORE_Y = 5;
 const CASE_ROW_GAP = 5;
 
@@ -496,15 +498,50 @@ function logoUse(label, placement, labelConfig) {
   return `<image href="${href}" x="${x}" y="${y}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet" />`;
 }
 
+const measureContext = document.createElement("canvas").getContext("2d");
+const requestedFonts = new Set();
+
+function textWidth(text, size, weight, font) {
+  const spec = `${weight} 100px "${font}"`;
+  if (!requestedFonts.has(spec) && !document.fonts.check(spec)) {
+    // The web font isn't loaded yet, so measurements would use a fallback face. Load it, then re-render once.
+    requestedFonts.add(spec);
+    document.fonts.load(spec, text).then(() => renderSheet());
+  }
+  measureContext.font = `${spec}, sans-serif`;
+  return (measureContext.measureText(text).width / 100) * size;
+}
+
+// Draws one line of text that must stay between minX and right. If it's too long it first slides left towards
+// minX, then shrinks (down to minScale of the nominal size), and finally truncates with an ellipsis.
+function fitText(text, labelConfig, { x, minX = x, right, y, size, weight = "normal", fill, minScale = 0.6, attrs = "" }) {
+  const font = labelConfig.font;
+  let left = x;
+  let fontSize = size;
+  let line = text;
+  let width = textWidth(line, fontSize, weight, font);
+
+  if (left + width > right) left = minX;
+  if (left + width > right) {
+    fontSize = Math.max(size * minScale, size * Math.min(1, (right - left) / width));
+    width = textWidth(line, fontSize, weight, font);
+    while (line.length > 1 && left + width > right) {
+      line = line.slice(0, -1).trimEnd();
+      width = textWidth(`${line}\u2026`, fontSize, weight, font);
+    }
+    if (line !== text) line += "\u2026";
+  }
+
+  const weightAttr = weight === "bold" ? ' font-weight="bold"' : "";
+  return `<text x="${left}" y="${y}" fill="${fill}" font-family=${fontStack(labelConfig)} font-size="${fontSize}"${weightAttr}${attrs}>${escapeXml(line)}</text>`;
+}
+
 function renderDisc(label, copyIndex, labelConfig) {
   const clipId = `disc-clip-${copyIndex}`;
   const path = chamferPath(label);
   const bg = labelConfig.discBg;
   const text = labelConfig.discText;
   const layout = labelConfig.discLayout;
-  const album = escapeXml(labelConfig.album);
-  const artist = escapeXml(labelConfig.artist);
-  const year = escapeXml(labelConfig.year);
   let body = `<rect x="${label.x - BLEED}" y="${label.y - BLEED}" width="${label.width + BLEED * 2}" height="${label.height + BLEED * 2}" fill="${bg}" />
     <path d="${path}" fill="${bg}" />`;
 
@@ -517,9 +554,10 @@ function renderDisc(label, copyIndex, labelConfig) {
   }
 
   if (layout !== "full") {
-    body += `<text x="${label.x + 2.2}" y="${label.y + 5.7}" fill="${text}" font-family=${fontStack(labelConfig)} font-size="3.4" font-weight="bold">${album}</text>`;
-    body += `<text x="${label.x + 2.2}" y="${label.y + label.height - 6.2}" fill="${text}" font-family=${fontStack(labelConfig)} font-size="2.6" font-weight="bold">${artist}</text>`;
-    body += `<text x="${label.x + 2.2}" y="${label.y + label.height - 2.6}" fill="${text}" font-family=${fontStack(labelConfig)} font-size="2.2">${year}</text>`;
+    const fit = { minX: label.x + 1, right: label.x + label.width - 1.2, fill: text };
+    body += fitText(labelConfig.album, labelConfig, { ...fit, x: label.x + 2.2, y: label.y + 5.7, size: 3.4, weight: "bold" });
+    body += fitText(labelConfig.artist, labelConfig, { ...fit, x: label.x + 2.2, y: label.y + label.height - 6.2, size: 2.6, weight: "bold" });
+    body += fitText(labelConfig.year, labelConfig, { ...fit, x: label.x + 2.2, y: label.y + label.height - 2.6, size: 2.2 });
   }
 
   body += logoUse(label, "disc", labelConfig);
@@ -534,21 +572,21 @@ function renderCase(label, copyIndex, labelConfig) {
   const bg = labelConfig.caseBg;
   const text = labelConfig.caseText;
   const layout = labelConfig.caseLayout;
-  const album = escapeXml(labelConfig.album);
-  const artist = escapeXml(labelConfig.artist);
-  const year = escapeXml(labelConfig.year);
+  const album = labelConfig.album;
+  const artistYear = `${labelConfig.artist} - ${labelConfig.year}`;
   const tracks = labelConfig.tracks || [];
   const isJCard = labelConfig.caseFormat === "j-card";
   const contentY = isJCard ? 1 : 0;
   const showTitleBlock = labelConfig.caseTitleBlock ?? true;
   const showJCardSpineInfo = labelConfig.jCardSpineInfo ?? true;
-  const spineCopy = escapeXml(labelConfig.spineAuto ? `${labelConfig.album} : ${labelConfig.artist}` : labelConfig.spineFreeform);
+  const spineCopy = labelConfig.spineAuto ? `${labelConfig.album} : ${labelConfig.artist}` : labelConfig.spineFreeform;
+  const textAt = (value, options) => fitText(value, labelConfig, { fill: text, ...options });
   let body = `<rect x="${label.x - BLEED}" y="${label.y - BLEED}" width="${label.width + BLEED * 2}" height="${label.height + BLEED * 2}" fill="${bg}" />
     <rect x="${label.x}" y="${label.y}" width="${label.width}" height="${label.height}" fill="${bg}" />`;
   const titleBlock = () => `<rect x="${label.x + 4}" y="${label.y + 4 + contentY}" width="${label.width - 8}" height="13" fill="${bg}" opacity="0.88" />
-    <text x="${label.x + 6}" y="${label.y + 9.5 + contentY}" fill="${text}" font-family=${fontStack(labelConfig)} font-size="4.2" font-weight="bold">${album}</text>
-    <text x="${label.x + 6}" y="${label.y + 14 + contentY}" fill="${text}" font-family=${fontStack(labelConfig)} font-size="2.5">${artist} - ${year}</text>`;
-  const textPanel = (x, y, width, height) => `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="${bg}" opacity="0.88" />`;
+    ${textAt(album, { x: label.x + 6, minX: label.x + 4.8, right: label.x + label.width - 5, y: label.y + 9.5 + contentY, size: 4.2, weight: "bold" })}
+    ${textAt(artistYear, { x: label.x + 6, minX: label.x + 4.8, right: label.x + label.width - 5, y: label.y + 14 + contentY, size: 2.5 })}`;
+  const textPanel = (x, y, width, height) => `<rect x="${x}" y="${y}" width="${width}" height="${height}" opacity="0.88" fill="${bg}" />`;
 
   if (layout === "image") {
     body += imageFill(labelConfig.caseImage || previewImage(labelConfig, "case"), imageBleedBox(label));
@@ -558,21 +596,23 @@ function renderCase(label, copyIndex, labelConfig) {
     const panel = { x: label.x + 4, y: label.y + 20 + contentY, width: label.width - 8, height: 36 };
     body += textPanel(panel.x, panel.y, panel.width, panel.height);
     tracks.slice(0, 13).forEach((line, index) => {
-      body += `<text x="${panel.x + 2}" y="${panel.y + 5 + index * 2.35}" fill="${text}" font-family=${fontStack(labelConfig)} font-size="2.1">${escapeXml(line)}</text>`;
+      body += textAt(line, { x: panel.x + 2, minX: panel.x + 1, right: panel.x + panel.width - 1.5, y: panel.y + 5 + index * 2.35, size: 2.1, minScale: 0.7 });
     });
   } else if (layout === "image-tracks") {
     const img = { x: label.x + 5, y: label.y + 16 + contentY, width: 27, height: 27 };
-    body += `<text x="${label.x + 5}" y="${label.y + 8 + contentY}" fill="${text}" font-family=${fontStack(labelConfig)} font-size="4.6" font-weight="bold">${album}</text>`;
-    body += `<text x="${label.x + 5}" y="${label.y + 12.5 + contentY}" fill="${text}" font-family=${fontStack(labelConfig)} font-size="2.7" font-weight="bold">${artist} - ${year}</text>`;
+    const heading = { x: label.x + 5, minX: label.x + 3, right: label.x + label.width - 3 };
+    body += textAt(album, { ...heading, y: label.y + 8 + contentY, size: 4.6, weight: "bold" });
+    body += textAt(artistYear, { ...heading, y: label.y + 12.5 + contentY, size: 2.7, weight: "bold" });
     body += imageFill(labelConfig.caseImage || previewImage(labelConfig, "case"), img);
     tracks.slice(0, 13).forEach((line, index) => {
-      body += `<text x="${label.x + 36}" y="${label.y + 18 + contentY + index * 3}" fill="${text}" font-family=${fontStack(labelConfig)} font-size="2.25">${escapeXml(line)}</text>`;
+      body += textAt(line, { x: label.x + 36, minX: label.x + 34.5, right: label.x + label.width - 2.5, y: label.y + 18 + contentY + index * 3, size: 2.25, minScale: 0.7 });
     });
   } else {
-    body += `<text x="${label.x + 5}" y="${label.y + 8 + contentY}" fill="${text}" font-family=${fontStack(labelConfig)} font-size="5.2" font-weight="bold">${album}</text>`;
-    body += `<text x="${label.x + 5}" y="${label.y + 13 + contentY}" fill="${text}" font-family=${fontStack(labelConfig)} font-size="3" font-weight="bold">${artist} - ${year}</text>`;
+    const heading = { x: label.x + 5, minX: label.x + 3, right: label.x + label.width - 3 };
+    body += textAt(album, { ...heading, y: label.y + 8 + contentY, size: 5.2, weight: "bold" });
+    body += textAt(artistYear, { ...heading, y: label.y + 13 + contentY, size: 3, weight: "bold" });
     tracks.slice(0, 13).forEach((line, index) => {
-      body += `<text x="${label.x + 5}" y="${label.y + 20 + contentY + index * 3.2}" fill="${text}" font-family=${fontStack(labelConfig)} font-size="2.35">${escapeXml(line)}</text>`;
+      body += textAt(line, { ...heading, y: label.y + 20 + contentY + index * 3.2, size: 2.35, minScale: 0.7 });
     });
   }
 
@@ -583,7 +623,7 @@ function renderCase(label, copyIndex, labelConfig) {
   if (isJCard) {
     body += `<rect x="${label.x}" y="${label.y}" width="${label.width}" height="${J_CARD_SCORE_Y}" fill="${bg}" />`;
     if (layout !== "image" || showJCardSpineInfo) {
-      body += `<text x="${label.x + 3}" y="${label.y + J_CARD_SCORE_Y / 2}" fill="${text}" font-family=${fontStack(labelConfig)} font-size="2.75" font-weight="bold" dominant-baseline="middle">${spineCopy}</text>`;
+      body += textAt(spineCopy, { x: label.x + 3, minX: label.x + 2, right: label.x + label.width - 2, y: label.y + J_CARD_SCORE_Y / 2, size: 2.75, weight: "bold", attrs: ' dominant-baseline="middle"' });
     }
   }
 
@@ -594,23 +634,25 @@ function renderCase(label, copyIndex, labelConfig) {
 
 function renderSpine(label, labelConfig) {
   const bg = labelConfig.spineBg;
-  const text = labelConfig.spineText;
   const spineText = labelConfig.spineAuto
     ? `${labelConfig.album} : ${labelConfig.artist}`
     : labelConfig.spineFreeform;
+  // `visible` is how much of the strip is actually on the page (the square layout crops the end off).
+  const usable = Math.min(label.width, label.visible ?? label.width) - 1.5;
+  const textOptions = { fill: labelConfig.spineText, y: 2.5, size: 2.75, weight: "bold", attrs: ' dominant-baseline="middle"' };
 
   if (label.rotated) {
     const local = { x: 0, y: 0, width: labelSizes.spine.width, height: labelSizes.spine.height };
     return `${cropMarks(label, false, SPINE_CROP_GAP, SPINE_CROP_LEN)}
     <g transform="translate(${label.x + label.width} ${label.y}) rotate(90)">
       <rect x="${-SPINE_BLEED}" y="${-SPINE_BLEED}" width="${local.width + SPINE_BLEED * 2}" height="${local.height + SPINE_BLEED * 2}" fill="${bg}" />
-      <text x="2" y="2.5" fill="${text}" font-family=${fontStack(labelConfig)} font-size="2.75" font-weight="bold" dominant-baseline="middle">${escapeXml(spineText)}</text>
+      ${fitText(spineText, labelConfig, { ...textOptions, x: 2, minX: 1.2, right: usable })}
     </g>`;
   }
 
   return `<g>
     <rect x="${label.x - SPINE_BLEED}" y="${label.y - SPINE_BLEED}" width="${label.width + SPINE_BLEED * 2}" height="${label.height + SPINE_BLEED * 2}" fill="${bg}" />
-    <text x="${label.x + 2}" y="${label.y + 2.5}" fill="${text}" font-family=${fontStack(labelConfig)} font-size="2.75" font-weight="bold" dominant-baseline="middle">${escapeXml(spineText)}</text>
+    ${fitText(spineText, labelConfig, { ...textOptions, x: label.x + 2, minX: label.x + 1.2, right: label.x + usable, y: label.y + 2.5 })}
   </g>${cropMarks(label, false, SPINE_CROP_GAP, SPINE_CROP_LEN)}`;
 }
 
@@ -639,7 +681,7 @@ function renderSquareContents(labelConfig) {
   const ox = (side - (disc.width + SQUARE_GAP + spine.height)) / 2;
   const discLabel = labelAt("disc", ox, (side - disc.height) / 2);
   const spineRight = ox + disc.width + SQUARE_GAP + spine.height;
-  const spineLabel = { ...labelAt("spine", spineRight - spine.width, 0), rotated: true };
+  const spineLabel = { ...labelAt("spine", spineRight - spine.width, 0), rotated: true, visible: side };
   return `${renderDisc(discLabel, 0, labelConfig)}${renderSpine(spineLabel, labelConfig)}`;
 }
 
@@ -672,9 +714,9 @@ function renderSheet() {
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE.width}mm" height="${PAGE.height}mm" viewBox="0 0 ${PAGE.width} ${PAGE.height}">
     <style>
-      .crop-marks line { stroke: #8f969c; stroke-width: ${CROP_STROKE}; vector-effect: non-scaling-stroke; }
-      .fold-marks line { stroke: #8f969c; stroke-width: ${CROP_STROKE}; stroke-dasharray: 1.2 0.8; vector-effect: non-scaling-stroke; }
-      .scale-check line { stroke: #8f969c; stroke-width: ${CROP_STROKE}; vector-effect: non-scaling-stroke; }
+      .crop-marks line { ${PAGE.markStroke} }
+      .fold-marks line { ${PAGE.markStroke} stroke-dasharray: 1.2 0.8; }
+      .scale-check line { ${PAGE.markStroke} }
       .scale-check text { fill: #68707a; font-family: Inter, sans-serif; font-size: 2.5px; font-weight: 700; }
       text { dominant-baseline: alphabetic; }
     </style>
