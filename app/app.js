@@ -4,6 +4,7 @@ const mmToPx = (mm) => Math.round((mm / 25.4) * SELPHY_DPI);
 const SQUARE_GAP = 3;
 const POSTCARD_MARGIN = 8;
 const POSTCARD_DISC_X = 90;
+const POSTCARD_DISC_COLUMN_CENTRES = [37, 111];
 const BLEED = 2;
 const IMAGE_BLEED = 1;
 const SPINE_BLEED = 0.5;
@@ -15,9 +16,10 @@ const CROP_STROKE = 0.5 * PT_TO_MM;
 // Dye-sub prints are rasterised at 300 dpi, so marks need a real physical width (0.25 mm is about 3 px) and a dark colour.
 const SELPHY_MARK_STROKE = "stroke: #333; stroke-width: 0.25;";
 const LAYOUTS = {
-  a4: { width: 210, height: 297, suffix: "", scaleCheck: { x: 8, y: 288, width: 50 }, cropMarks: true, markStroke: `stroke: #8f969c; stroke-width: ${CROP_STROKE}; vector-effect: non-scaling-stroke;` },
-  "selphy-postcard": { width: 148, height: 100, suffix: "-selphy-postcard", scaleCheck: { x: 80, y: 94, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
-  "selphy-square": { width: 54, height: 54, suffix: "-selphy-square", scaleCheck: null, cropMarks: false, markStroke: SELPHY_MARK_STROKE },
+  a4: { width: 210, height: 297, copies: null, usesSheetMode: true, suffix: "", scaleCheck: { x: 8, y: 288, width: 50 }, cropMarks: true, markStroke: `stroke: #8f969c; stroke-width: ${CROP_STROKE}; vector-effect: non-scaling-stroke;` },
+  "selphy-postcard": { width: 148, height: 100, copies: 1, usesSheetMode: false, suffix: "-selphy-postcard", scaleCheck: { x: 80, y: 94, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
+  "selphy-postcard-discs": { width: 148, height: 100, copies: 2, usesSheetMode: true, suffix: "-selphy-postcard-discs", scaleCheck: { x: 49, y: 94, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
+  "selphy-square": { width: 54, height: 54, copies: 1, usesSheetMode: false, suffix: "-selphy-square", scaleCheck: null, cropMarks: false, markStroke: SELPHY_MARK_STROKE },
 };
 const J_CARD_SCORE_Y = 5;
 const CASE_ROW_GAP = 5;
@@ -148,7 +150,7 @@ const sheetHost = document.getElementById("sheet-host");
 const activeLayoutName = () => controls["sheet-layout"].value;
 const activeLayout = () => LAYOUTS[activeLayoutName()] || LAYOUTS.a4;
 const isSelphy = () => activeLayoutName() !== "a4";
-const activeCount = () => (isSelphy() ? 1 : Number(controls.copies.value));
+const activeCount = () => activeLayout().copies ?? Number(controls.copies.value);
 
 const escapeXml = (value) =>
   String(value)
@@ -176,6 +178,7 @@ function textLines(value) {
 function currentLabelFromControls() {
   return {
     album: controls.album.value,
+    albumLine2: controls["album-line2"].value,
     artist: controls.artist.value,
     year: controls.year.value,
     font: controls.font.value,
@@ -207,6 +210,7 @@ function createLabel(overrides = {}) {
   const previewIndex = overrides.previewIndex || 0;
   return {
     album: "Blue Hour",
+    albumLine2: "",
     artist: "Mika Vale",
     year: "2026",
     font: "Inter",
@@ -249,7 +253,7 @@ function saveSelectedLabel() {
 
 function labelForCopy(index) {
   saveSelectedLabel();
-  if (isSelphy() || controls["sheet-mode"].value !== "multiple") return state.labels[state.selectedIndex];
+  if (!activeLayout().usesSheetMode || controls["sheet-mode"].value !== "multiple") return state.labels[state.selectedIndex];
   return state.labels[index % state.labels.length] || state.labels[0];
 }
 
@@ -258,6 +262,7 @@ function syncLabelControls() {
   if (!labelConfig) return;
   state.isSyncingControls = true;
   controls.album.value = labelConfig.album;
+  controls["album-line2"].value = labelConfig.albumLine2 || "";
   controls.artist.value = labelConfig.artist;
   controls.year.value = labelConfig.year;
   controls.font.value = labelConfig.font;
@@ -353,6 +358,13 @@ function caseHeightFor(labelConfig) {
 
 function sheetCopies(labelConfigs = []) {
   if (activeLayoutName() === "selphy-square") return [{}];
+  if (activeLayoutName() === "selphy-postcard-discs") {
+    const columnCentres = [POSTCARD_DISC_COLUMN_CENTRES[0], POSTCARD_DISC_COLUMN_CENTRES[1]];
+    return columnCentres.map((centre) => ({
+      disc: labelAt("disc", centre - labelSizes.disc.width / 2, 10),
+      spine: { ...labelAt("spine", centre - labelSizes.spine.width / 2, 76), rotated: false },
+    }));
+  }
   if (activeLayoutName() === "selphy-postcard") {
     const spineY = POSTCARD_MARGIN + caseHeightFor(labelConfigs[0]) + POSTCARD_MARGIN;
     return [
@@ -556,6 +568,9 @@ function renderDisc(label, copyIndex, labelConfig) {
   if (layout !== "full") {
     const fit = { minX: label.x + 1, right: label.x + label.width - 1.2, fill: text };
     body += fitText(labelConfig.album, labelConfig, { ...fit, x: label.x + 2.2, y: label.y + 5.7, size: 3.4, weight: "bold" });
+    if (labelConfig.albumLine2) {
+      body += fitText(labelConfig.albumLine2, labelConfig, { ...fit, x: label.x + 2.2, y: label.y + 9.2, size: 3.4, weight: "bold" });
+    }
     body += fitText(labelConfig.artist, labelConfig, { ...fit, x: label.x + 2.2, y: label.y + label.height - 6.2, size: 2.6, weight: "bold" });
     body += fitText(labelConfig.year, labelConfig, { ...fit, x: label.x + 2.2, y: label.y + label.height - 2.6, size: 2.2 });
   }
@@ -705,7 +720,7 @@ function renderSheet() {
   if (activeLayoutName() === "selphy-square") {
     artwork = renderSquareContents(labelConfigs[0]);
   } else {
-    const cases = copies.map((copy, index) => renderCase(copy.case, index, labelConfigs[index])).join("");
+    const cases = copies.map((copy, index) => (copy.case ? renderCase(copy.case, index, labelConfigs[index]) : "")).join("");
     const spines = copies.map((copy, index) => renderSpine(copy.spine, labelConfigs[index])).join("");
     const discs = copies.map((copy, index) => renderDisc(copy.disc, index, labelConfigs[index])).join("");
     artwork = cases + spines + discs;
@@ -730,12 +745,13 @@ function renderSheet() {
 
 function syncSheetMode() {
   const labelSetField = document.getElementById("label-set-field");
+  const layout = activeLayout();
   const selphy = isSelphy();
-  labelSetField.classList.toggle("hidden", !selphy && controls["sheet-mode"].value !== "multiple");
-  document.getElementById("sheet-mode-field").classList.toggle("hidden", selphy);
-  document.getElementById("copies-field").classList.toggle("hidden", selphy);
+  labelSetField.classList.toggle("hidden", layout.usesSheetMode && controls["sheet-mode"].value !== "multiple");
+  document.getElementById("sheet-mode-field").classList.toggle("hidden", !layout.usesSheetMode);
+  document.getElementById("copies-field").classList.toggle("hidden", layout.copies !== null);
   document.getElementById("download-png").classList.toggle("hidden", !selphy);
-  const { width, height } = activeLayout();
+  const { width, height } = layout;
   document.getElementById("preview-scale").textContent = selphy
     ? `100% print scale, ${width} x ${height} mm`
     : "100% print scale on A4";
@@ -744,6 +760,7 @@ function syncSheetMode() {
   hint.classList.toggle("hidden", !selphy);
   hint.textContent = {
     "selphy-postcard": `Prints the case label, disc label and spine for the label selected under Editing label. 300 dpi: ${pxSize}.`,
+    "selphy-postcard-discs": `Prints two disc labels, each with its own spine, and no case label. Use "Multiple labels from list" to print Label 1 and Label 2, or "Full sheet of this label" for two copies of the same label. 300 dpi: ${pxSize}.`,
     "selphy-square": `Prints the disc label and a vertical spine strip for the label selected under Editing label, at 100% scale. The disc label is trimmed ~0.85 mm top and bottom and the last ~5 mm of the spine is cropped to fit the 54 mm square. 300 dpi: ${pxSize}.`,
   }[activeLayoutName()] || "";
   syncLabelPicker();
