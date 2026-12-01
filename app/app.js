@@ -429,11 +429,14 @@ function cropMarks(label, includeChamfer = false, gap = CROP_GAP, length = CROP_
     .map(([x1, y1, x2, y2]) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" />`)
     .join("");
 
-  // The 45 degree corner cut is marked by two ticks in the margin, where the cut line meets the left and top edges.
+  // The 45 degree corner cut is marked by two ticks lying on the cut line itself, extended out past the left and
+  // top edges, so a ruler laid through both ticks shows exactly where to trim.
+  const diagonalGap = gap / Math.SQRT2;
+  const diagonalLength = length / Math.SQRT2;
   const chamferMarks = includeChamfer
     ? [
-        [label.x - gap, label.y + label.chamfer, label.x - gap - length, label.y + label.chamfer],
-        [label.x + label.chamfer, label.y - gap, label.x + label.chamfer, label.y - gap - length],
+        [label.x - diagonalGap, label.y + label.chamfer + diagonalGap, label.x - diagonalGap - diagonalLength, label.y + label.chamfer + diagonalGap + diagonalLength],
+        [label.x + label.chamfer + diagonalGap, label.y - diagonalGap, label.x + label.chamfer + diagonalGap + diagonalLength, label.y - diagonalGap - diagonalLength],
       ]
         .map(([x1, y1, x2, y2]) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" />`)
         .join("")
