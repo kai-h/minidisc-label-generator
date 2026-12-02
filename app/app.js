@@ -18,7 +18,7 @@ const LAYOUTS = {
   a4: { width: 210, height: 297, copies: null, usesSheetMode: true, suffix: "", scaleCheck: { x: 8, y: 288, width: 50 }, cropMarks: true, markStroke: `stroke: #8f969c; stroke-width: ${CROP_STROKE}; vector-effect: non-scaling-stroke;` },
   "selphy-postcard": { width: 148, height: 100, copies: 1, usesSheetMode: false, suffix: "-selphy-postcard", scaleCheck: { x: 80, y: 94, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
   "selphy-postcard-discs": { width: 148, height: 100, copies: 2, usesSheetMode: true, suffix: "-selphy-postcard-discs", scaleCheck: { x: 49, y: 94, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
-  "selphy-card": { width: 54, height: 86, copies: 1, usesSheetMode: false, suffix: "-selphy-kc-18if", scaleCheck: null, cropMarks: false, markStroke: SELPHY_MARK_STROKE },
+  "selphy-card": { width: 54, height: 86, copies: 1, usesSheetMode: false, suffix: "-selphy-kc-18if", scaleCheck: { x: 2, y: 82, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
 };
 const J_CARD_SCORE_Y = 5;
 const CASE_ROW_GAP = 5;
@@ -676,7 +676,8 @@ function renderSpine(label, labelConfig) {
 
   if (label.rotated) {
     const local = { x: 0, y: 0, width: labelSizes.spine.width, height: labelSizes.spine.height };
-    return `${cropMarks(label, false, SPINE_CROP_GAP, SPINE_CROP_LEN)}
+    const rotatedBox = { x: label.x + label.width - label.height, y: label.y, width: label.height, height: label.width };
+    return `${cropMarks(rotatedBox, false, SPINE_CROP_GAP, SPINE_CROP_LEN)}
     <g transform="translate(${label.x + label.width} ${label.y}) rotate(90)">
       <rect x="${-SPINE_BLEED}" y="${-SPINE_BLEED}" width="${local.width + SPINE_BLEED * 2}" height="${local.height + SPINE_BLEED * 2}" fill="${bg}" />
       ${fitText(spineText, labelConfig, { ...textOptions, x: 2, minX: 1.2, right: usable })}
@@ -707,16 +708,21 @@ function renderScaleCheck() {
 }
 
 // Everything prints at 100% with nothing cropped. The 59 mm spine strip is too long to lie flat under the 36.7 mm
-// disc label on a 54 mm wide sticker, so it runs vertically beside it. The two parts and the page margins are
-// spaced evenly across the width, and the pair is centred vertically.
+// disc label on a 54 mm wide sticker, so it runs vertically beside it. Horizontally the disc label's crop marks,
+// the spine's crop marks and the gap between the two parts are packed side by side, with any spare width split
+// evenly between the page edges. The pair is centred vertically.
 function renderCardContents(labelConfig) {
   const { disc, spine } = labelSizes;
   const { width, height } = activeLayout();
-  const gap = (width - disc.width - spine.height) / 3;
+  const discMarks = CROP_GAP + CROP_LEN;
+  const spineMarks = SPINE_CROP_GAP + SPINE_CROP_LEN;
+  const gap = discMarks + spineMarks;
+  const spare = width - (discMarks + disc.width + gap + spine.height + spineMarks);
+  const left = discMarks + spare / 2;
   const blockHeight = Math.max(disc.height, spine.width);
   const top = (height - blockHeight) / 2;
-  const discLabel = labelAt("disc", gap, top + (blockHeight - disc.height) / 2);
-  const spineRight = gap + disc.width + gap + spine.height;
+  const discLabel = labelAt("disc", left, top + (blockHeight - disc.height) / 2);
+  const spineRight = left + disc.width + gap + spine.height;
   const spineLabel = { ...labelAt("spine", spineRight - spine.width, top + (blockHeight - spine.width) / 2), rotated: true };
   return `${renderDisc(discLabel, 0, labelConfig)}${renderSpine(spineLabel, labelConfig)}`;
 }
@@ -782,7 +788,7 @@ function syncSheetMode() {
   hint.textContent = {
     "selphy-postcard": `Prints the case label, disc label and spine for the label selected under Editing label. 300 dpi: ${pxSize}.`,
     "selphy-postcard-discs": `Prints two disc labels, each with its own spine, and no case label. Use "Multiple labels from list" to print Label 1 and Label 2, or "Full sheet of this label" for two copies of the same label. 300 dpi: ${pxSize}.`,
-    "selphy-card": `Prints the disc label and a vertical spine strip for the label selected under Editing label, both at 100% scale with nothing cropped. 300 dpi: ${pxSize}.`,
+    "selphy-card": `Prints the disc label and a vertical spine strip for the label selected under Editing label, both at 100% scale with crop marks and nothing cropped. 300 dpi: ${pxSize}.`,
   }[activeLayoutName()] || "";
   syncLabelPicker();
 }
