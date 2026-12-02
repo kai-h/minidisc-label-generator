@@ -1,7 +1,6 @@
 const PT_TO_MM = 0.352777778;
 const SELPHY_DPI = 300;
 const mmToPx = (mm) => Math.round((mm / 25.4) * SELPHY_DPI);
-const SQUARE_GAP = 3;
 const POSTCARD_MARGIN = 8;
 const POSTCARD_DISC_X = 90;
 const POSTCARD_DISC_COLUMN_CENTRES = [37, 111];
@@ -19,7 +18,7 @@ const LAYOUTS = {
   a4: { width: 210, height: 297, copies: null, usesSheetMode: true, suffix: "", scaleCheck: { x: 8, y: 288, width: 50 }, cropMarks: true, markStroke: `stroke: #8f969c; stroke-width: ${CROP_STROKE}; vector-effect: non-scaling-stroke;` },
   "selphy-postcard": { width: 148, height: 100, copies: 1, usesSheetMode: false, suffix: "-selphy-postcard", scaleCheck: { x: 80, y: 94, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
   "selphy-postcard-discs": { width: 148, height: 100, copies: 2, usesSheetMode: true, suffix: "-selphy-postcard-discs", scaleCheck: { x: 49, y: 94, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
-  "selphy-square": { width: 54, height: 54, copies: 1, usesSheetMode: false, suffix: "-selphy-square", scaleCheck: null, cropMarks: false, markStroke: SELPHY_MARK_STROKE },
+  "selphy-card": { width: 54, height: 86, copies: 1, usesSheetMode: false, suffix: "-selphy-kc-18if", scaleCheck: null, cropMarks: false, markStroke: SELPHY_MARK_STROKE },
 };
 const J_CARD_SCORE_Y = 5;
 const CASE_ROW_GAP = 5;
@@ -357,7 +356,7 @@ function caseHeightFor(labelConfig) {
 }
 
 function sheetCopies(labelConfigs = []) {
-  if (activeLayoutName() === "selphy-square") return [{}];
+  if (activeLayoutName() === "selphy-card") return [{}];
   if (activeLayoutName() === "selphy-postcard-discs") {
     const columnCentres = [POSTCARD_DISC_COLUMN_CENTRES[0], POSTCARD_DISC_COLUMN_CENTRES[1]];
     return columnCentres.map((centre) => ({
@@ -672,8 +671,7 @@ function renderSpine(label, labelConfig) {
   const spineText = labelConfig.spineAuto
     ? `${labelConfig.album} : ${labelConfig.artist}`
     : labelConfig.spineFreeform;
-  // `visible` is how much of the strip is actually on the page (the square layout crops the end off).
-  const usable = Math.min(label.width, label.visible ?? label.width) - 1.5;
+  const usable = label.width - 1.5;
   const textOptions = { fill: labelConfig.spineText, y: 2.5, size: 2.75, weight: "bold", attrs: ' dominant-baseline="middle"' };
 
   if (label.rotated) {
@@ -708,15 +706,18 @@ function renderScaleCheck() {
   </g>`;
 }
 
-// Everything prints at 100%. The 55.7 mm disc label is centred and loses ~0.85 mm top and bottom; the 59 mm
-// spine strip runs vertically beside it from the top edge, so its last ~5 mm falls off the 54 mm square.
-function renderSquareContents(labelConfig) {
+// Everything prints at 100% with nothing cropped. The 59 mm spine strip is too long to lie flat under the 36.7 mm
+// disc label on a 54 mm wide sticker, so it runs vertically beside it. The two parts and the page margins are
+// spaced evenly across the width, and the pair is centred vertically.
+function renderCardContents(labelConfig) {
   const { disc, spine } = labelSizes;
-  const side = activeLayout().width;
-  const ox = (side - (disc.width + SQUARE_GAP + spine.height)) / 2;
-  const discLabel = labelAt("disc", ox, (side - disc.height) / 2);
-  const spineRight = ox + disc.width + SQUARE_GAP + spine.height;
-  const spineLabel = { ...labelAt("spine", spineRight - spine.width, 0), rotated: true, visible: side };
+  const { width, height } = activeLayout();
+  const gap = (width - disc.width - spine.height) / 3;
+  const blockHeight = Math.max(disc.height, spine.width);
+  const top = (height - blockHeight) / 2;
+  const discLabel = labelAt("disc", gap, top + (blockHeight - disc.height) / 2);
+  const spineRight = gap + disc.width + gap + spine.height;
+  const spineLabel = { ...labelAt("spine", spineRight - spine.width, top + (blockHeight - spine.width) / 2), rotated: true };
   return `${renderDisc(discLabel, 0, labelConfig)}${renderSpine(spineLabel, labelConfig)}`;
 }
 
@@ -737,8 +738,8 @@ function renderSheet() {
   const labelConfigs = Array.from({ length: count }, (_, index) => labelForCopy(index));
   const copies = sheetCopies(labelConfigs);
   let artwork;
-  if (activeLayoutName() === "selphy-square") {
-    artwork = renderSquareContents(labelConfigs[0]);
+  if (activeLayoutName() === "selphy-card") {
+    artwork = renderCardContents(labelConfigs[0]);
   } else {
     const cases = copies.map((copy, index) => (copy.case ? renderCase(copy.case, index, labelConfigs[index]) : "")).join("");
     const spines = copies.map((copy, index) => renderSpine(copy.spine, labelConfigs[index])).join("");
@@ -781,7 +782,7 @@ function syncSheetMode() {
   hint.textContent = {
     "selphy-postcard": `Prints the case label, disc label and spine for the label selected under Editing label. 300 dpi: ${pxSize}.`,
     "selphy-postcard-discs": `Prints two disc labels, each with its own spine, and no case label. Use "Multiple labels from list" to print Label 1 and Label 2, or "Full sheet of this label" for two copies of the same label. 300 dpi: ${pxSize}.`,
-    "selphy-square": `Prints the disc label and a vertical spine strip for the label selected under Editing label, at 100% scale. The disc label is trimmed ~0.85 mm top and bottom and the last ~5 mm of the spine is cropped to fit the 54 mm square. 300 dpi: ${pxSize}.`,
+    "selphy-card": `Prints the disc label and a vertical spine strip for the label selected under Editing label, both at 100% scale with nothing cropped. 300 dpi: ${pxSize}.`,
   }[activeLayoutName()] || "";
   syncLabelPicker();
 }
@@ -1175,7 +1176,8 @@ async function loadProjectFile(event) {
     state.labels = project.labels.map((labelConfig, index) => normalizeProjectLabel(labelConfig, index, project.logo));
     state.selectedIndex = Math.min(Math.max(Number(project.sheet?.selectedIndex) || 0, 0), state.labels.length - 1);
 
-    controls["sheet-layout"].value = LAYOUTS[project.sheet?.layout] ? project.sheet.layout : "a4";
+    const savedLayout = project.sheet?.layout === "selphy-square" ? "selphy-card" : project.sheet?.layout;
+    controls["sheet-layout"].value = LAYOUTS[savedLayout] ? savedLayout : "a4";
     controls["sheet-mode"].value = project.sheet?.mode || "multiple";
     controls.copies.value = project.sheet?.copies || "6";
 
