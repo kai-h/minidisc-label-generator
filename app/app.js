@@ -18,6 +18,7 @@ const LAYOUTS = {
   a4: { width: 210, height: 297, copies: null, usesSheetMode: true, suffix: "", scaleCheck: { x: 8, y: 288, width: 50 }, cropMarks: true, markStroke: `stroke: #8f969c; stroke-width: ${CROP_STROKE}; vector-effect: non-scaling-stroke;` },
   "selphy-postcard": { width: 148, height: 100, copies: 1, usesSheetMode: false, suffix: "-selphy-postcard", scaleCheck: { x: 80, y: 94, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
   "selphy-postcard-discs": { width: 148, height: 100, copies: 2, usesSheetMode: true, suffix: "-selphy-postcard-discs", scaleCheck: { x: 49, y: 94, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
+  "selphy-postcard-3discs": { width: 148, height: 100, copies: 3, usesSheetMode: true, suffix: "-selphy-postcard-3discs", scaleCheck: { x: 80, y: 94, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
   "selphy-card": { width: 54, height: 86, copies: 1, usesSheetMode: false, suffix: "-selphy-kc-18if", scaleCheck: { x: 2, y: 82, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
 };
 const J_CARD_SCORE_Y = 5;
@@ -357,6 +358,17 @@ function caseHeightFor(labelConfig) {
 
 function sheetCopies(labelConfigs = []) {
   if (activeLayoutName() === "selphy-card") return [{}];
+  if (activeLayoutName() === "selphy-postcard-3discs") {
+    // Three discs in a row with room for each one's crop marks, and the three spines stacked in a column below so
+    // they can be cut out one after another.
+    const discPitch = labelSizes.disc.width + 2 * (CROP_GAP + CROP_LEN);
+    const left = (148 - (discPitch * 2 + labelSizes.disc.width)) / 2;
+    const spinePitch = labelSizes.spine.height + 2 * (SPINE_CROP_GAP + SPINE_CROP_LEN);
+    return [0, 1, 2].map((index) => ({
+      disc: labelAt("disc", left + index * discPitch, 6),
+      spine: { ...labelAt("spine", left, 70.5 + index * spinePitch), rotated: false },
+    }));
+  }
   if (activeLayoutName() === "selphy-postcard-discs") {
     const columnCentres = [POSTCARD_DISC_COLUMN_CENTRES[0], POSTCARD_DISC_COLUMN_CENTRES[1]];
     return columnCentres.map((centre) => ({
@@ -721,9 +733,10 @@ function renderCardContents(labelConfig) {
   const left = discMarks + spare / 2;
   const blockHeight = Math.max(disc.height, spine.width);
   const top = (height - blockHeight) / 2;
-  const discLabel = labelAt("disc", left, top + (blockHeight - disc.height) / 2);
+  // Both parts share the same top edge so their top crop marks line up.
+  const discLabel = labelAt("disc", left, top);
   const spineRight = left + disc.width + gap + spine.height;
-  const spineLabel = { ...labelAt("spine", spineRight - spine.width, top + (blockHeight - spine.width) / 2), rotated: true };
+  const spineLabel = { ...labelAt("spine", spineRight - spine.width, top), rotated: true };
   return `${renderDisc(discLabel, 0, labelConfig)}${renderSpine(spineLabel, labelConfig)}`;
 }
 
@@ -788,6 +801,7 @@ function syncSheetMode() {
   hint.textContent = {
     "selphy-postcard": `Prints the case label, disc label and spine for the label selected under Editing label. 300 dpi: ${pxSize}.`,
     "selphy-postcard-discs": `Prints two disc labels, each with its own spine, and no case label. Use "Multiple labels from list" to print Label 1 and Label 2, or "Full sheet of this label" for two copies of the same label. 300 dpi: ${pxSize}.`,
+    "selphy-postcard-3discs": `Prints three disc labels in a row with their three spines stacked below, and no case label. Use "Multiple labels from list" for Labels 1 to 3, or "Full sheet of this label" for three copies. 300 dpi: ${pxSize}.`,
     "selphy-card": `Prints the disc label and a vertical spine strip for the label selected under Editing label, both at 100% scale with crop marks and nothing cropped. 300 dpi: ${pxSize}.`,
   }[activeLayoutName()] || "";
   syncLabelPicker();
