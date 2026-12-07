@@ -4,6 +4,10 @@ const mmToPx = (mm) => Math.round((mm / 25.4) * SELPHY_DPI);
 const POSTCARD_MARGIN = 8;
 const POSTCARD_DISC_X = 90;
 const POSTCARD_DISC_COLUMN_CENTRES = [37, 111];
+// Liene PixCut S1 sticker paper is 101.6 x 177.8 mm with a 100 x 170 mm printing size (Liene tech specs);
+// the printable area is taken as centred on the sheet.
+const PIXCUT_PRINTABLE = { x: 0.8, y: 3.9, width: 100, height: 170 };
+const PIXCUT_GAP = 8;
 const BLEED = 2;
 const IMAGE_BLEED = 1;
 const SPINE_BLEED = 0.5;
@@ -20,6 +24,8 @@ const LAYOUTS = {
   "selphy-postcard-discs": { width: 148, height: 100, copies: 2, usesSheetMode: true, suffix: "-selphy-postcard-discs", scaleCheck: { x: 49, y: 94, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
   "selphy-postcard-3discs": { width: 148, height: 100, copies: 3, usesSheetMode: true, suffix: "-selphy-postcard-3discs", scaleCheck: { x: 80, y: 94, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
   "selphy-card": { width: 54, height: 86, copies: 1, usesSheetMode: false, suffix: "-selphy-kc-18if", scaleCheck: { x: 2, y: 82, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
+  "pixcut-sticker": { width: 101.6, height: 177.8, copies: 1, usesSheetMode: false, suffix: "-pixcut-s1", scaleCheck: null, cropMarks: false, exactCut: true, markStroke: SELPHY_MARK_STROKE },
+  "pixcut-sticker-discs": { width: 101.6, height: 177.8, copies: 4, usesSheetMode: true, suffix: "-pixcut-s1-discs", scaleCheck: null, cropMarks: false, exactCut: true, markStroke: SELPHY_MARK_STROKE },
 };
 const J_CARD_SCORE_Y = 5;
 const CASE_ROW_GAP = 5;
@@ -151,6 +157,13 @@ const activeLayoutName = () => controls["sheet-layout"].value;
 const activeLayout = () => LAYOUTS[activeLayoutName()] || LAYOUTS.a4;
 const isSelphy = () => activeLayoutName() !== "a4";
 const activeCount = () => activeLayout().copies ?? Number(controls.copies.value);
+
+// Exact-cut layouts (PixCut) are kiss-cut to the painted outline by the printer, so labels print at their exact
+// size with no bleed for the cut to overshoot into, clipped to the true label outline.
+const bleed = () => (activeLayout().exactCut ? 0 : BLEED);
+const imageBleed = () => (activeLayout().exactCut ? 0 : IMAGE_BLEED);
+const spineBleed = () => (activeLayout().exactCut ? 0 : SPINE_BLEED);
+const exactCutClip = (clipId) => (activeLayout().exactCut ? ` clip-path="url(#${clipId})"` : "");
 
 const escapeXml = (value) =>
   String(value)
@@ -326,20 +339,22 @@ function chamferPath({ x, y, width, height, chamfer }) {
 }
 
 function bleedBox(label) {
+  const b = bleed();
   return {
-    x: label.x - BLEED,
-    y: label.y - BLEED,
-    width: label.width + BLEED * 2,
-    height: label.height + BLEED * 2,
+    x: label.x - b,
+    y: label.y - b,
+    width: label.width + b * 2,
+    height: label.height + b * 2,
   };
 }
 
 function imageBleedBox(label) {
+  const b = imageBleed();
   return {
-    x: label.x - IMAGE_BLEED,
-    y: label.y - IMAGE_BLEED,
-    width: label.width + IMAGE_BLEED * 2,
-    height: label.height + IMAGE_BLEED * 2,
+    x: label.x - b,
+    y: label.y - b,
+    width: label.width + b * 2,
+    height: label.height + b * 2,
   };
 }
 
@@ -385,6 +400,36 @@ function sheetCopies(labelConfigs = []) {
         disc: labelAt("disc", POSTCARD_DISC_X, POSTCARD_MARGIN),
       },
     ];
+  }
+  if (activeLayoutName() === "pixcut-sticker") {
+    // One full set stacked down the middle of the printable area: case, disc, then the spine flat below.
+    const { width } = activeLayout();
+    const caseSize = labelConfigs[0]?.caseFormat === "j-card" ? labelSizes.jCard : labelSizes.case;
+    const blockHeight = caseSize.height + PIXCUT_GAP + labelSizes.disc.height + PIXCUT_GAP + labelSizes.spine.height;
+    const top = PIXCUT_PRINTABLE.y + (PIXCUT_PRINTABLE.height - blockHeight) / 2;
+    const discY = top + caseSize.height + PIXCUT_GAP;
+    return [
+      {
+        case: labelAt("case", (width - caseSize.width) / 2, top),
+        disc: labelAt("disc", (width - labelSizes.disc.width) / 2, discY),
+        spine: { ...labelAt("spine", (width - labelSizes.spine.width) / 2, discY + labelSizes.disc.height + PIXCUT_GAP), rotated: false },
+      },
+    ];
+  }
+  if (activeLayoutName() === "pixcut-sticker-discs") {
+    // Four discs in a 2 x 2 grid with the four spines stacked in a column below, centred in the printable area.
+    const { width } = activeLayout();
+    const discPitchX = labelSizes.disc.width + 11;
+    const discPitchY = labelSizes.disc.height + PIXCUT_GAP;
+    const spinePitch = labelSizes.spine.height + 4;
+    const blockHeight = discPitchY + labelSizes.disc.height + PIXCUT_GAP + spinePitch * 3 + labelSizes.spine.height;
+    const top = PIXCUT_PRINTABLE.y + (PIXCUT_PRINTABLE.height - blockHeight) / 2;
+    const left = (width - (discPitchX + labelSizes.disc.width)) / 2;
+    const spineTop = top + discPitchY + labelSizes.disc.height + PIXCUT_GAP;
+    return [0, 1, 2, 3].map((index) => ({
+      disc: labelAt("disc", left + (index % 2) * discPitchX, top + Math.floor(index / 2) * discPitchY),
+      spine: { ...labelAt("spine", (width - labelSizes.spine.width) / 2, spineTop + index * spinePitch), rotated: false },
+    }));
   }
   const count = activeCount();
   const caseXs = [8, 86];
@@ -458,10 +503,14 @@ function cropMarks(label, includeChamfer = false, gap = CROP_GAP, length = CROP_
 
 function jCardFoldMarks(label) {
   const y = label.y + J_CARD_SCORE_Y;
+  // The ticks outside the label are cutting guides; layouts without crop marks keep only the fold line itself.
+  const ticks = activeLayout().cropMarks
+    ? `<line x1="${label.x - CROP_GAP - CROP_LEN}" y1="${y}" x2="${label.x - CROP_GAP}" y2="${y}" />
+    <line x1="${label.x + label.width + CROP_GAP}" y1="${y}" x2="${label.x + label.width + CROP_GAP + CROP_LEN}" y2="${y}" />`
+    : "";
   return `<g class="fold-marks">
     <line x1="${label.x}" y1="${y}" x2="${label.x + label.width}" y2="${y}" />
-    <line x1="${label.x - CROP_GAP - CROP_LEN}" y1="${y}" x2="${label.x - CROP_GAP}" y2="${y}" />
-    <line x1="${label.x + label.width + CROP_GAP}" y1="${y}" x2="${label.x + label.width + CROP_GAP + CROP_LEN}" y2="${y}" />
+    ${ticks}
   </g>`;
 }
 
@@ -579,7 +628,8 @@ function renderDisc(label, copyIndex, labelConfig) {
   const bg = labelConfig.discBg;
   const text = labelConfig.discText;
   const layout = labelConfig.discLayout;
-  let body = `<rect x="${label.x - BLEED}" y="${label.y - BLEED}" width="${label.width + BLEED * 2}" height="${label.height + BLEED * 2}" fill="${bg}" />
+  const bleedRect = bleedBox(label);
+  let body = `<rect x="${bleedRect.x}" y="${bleedRect.y}" width="${bleedRect.width}" height="${bleedRect.height}" fill="${bg}" />
     <path d="${path}" fill="${bg}" />`;
 
   if (layout === "full") {
@@ -609,7 +659,7 @@ function renderDisc(label, copyIndex, labelConfig) {
 
   body += logoUse(label, "disc", labelConfig);
 
-  return `<clipPath id="${clipId}"><path d="${path}" /></clipPath><g>${body}</g>${cropMarks(label, true)}`;
+  return `<clipPath id="${clipId}"><path d="${path}" /></clipPath><g${exactCutClip(clipId)}>${body}</g>${cropMarks(label, true)}`;
 }
 
 function renderCase(label, copyIndex, labelConfig) {
@@ -627,7 +677,8 @@ function renderCase(label, copyIndex, labelConfig) {
   const showJCardSpineInfo = labelConfig.jCardSpineInfo ?? true;
   const spineCopy = labelConfig.spineAuto ? `${labelConfig.album} : ${labelConfig.artist}` : labelConfig.spineFreeform;
   const textAt = (value, options) => fitText(value, labelConfig, { fill: text, ...options });
-  let body = `<rect x="${label.x - BLEED}" y="${label.y - BLEED}" width="${label.width + BLEED * 2}" height="${label.height + BLEED * 2}" fill="${bg}" />
+  const bleedRect = bleedBox(label);
+  let body = `<rect x="${bleedRect.x}" y="${bleedRect.y}" width="${bleedRect.width}" height="${bleedRect.height}" fill="${bg}" />
     <rect x="${label.x}" y="${label.y}" width="${label.width}" height="${label.height}" fill="${bg}" />`;
   const titleBlock = () => `<rect x="${label.x + 4}" y="${label.y + 4 + contentY}" width="${label.width - 8}" height="13" fill="${bg}" opacity="0.88" />
     ${textAt(album, { x: label.x + 6, minX: label.x + 4.8, right: label.x + label.width - 5, y: label.y + 9.5 + contentY, size: 4.2, weight: "bold" })}
@@ -675,7 +726,7 @@ function renderCase(label, copyIndex, labelConfig) {
 
   body += logoUse(label, "case", labelConfig);
   const foldMarks = isJCard ? jCardFoldMarks(label) : "";
-  return `<clipPath id="${clipId}"><rect x="${label.x}" y="${label.y}" width="${label.width}" height="${label.height}" /></clipPath><g>${body}</g>${cropMarks(label)}${foldMarks}`;
+  return `<clipPath id="${clipId}"><rect x="${label.x}" y="${label.y}" width="${label.width}" height="${label.height}" /></clipPath><g${exactCutClip(clipId)}>${body}</g>${cropMarks(label)}${foldMarks}`;
 }
 
 function renderSpine(label, labelConfig) {
@@ -685,19 +736,20 @@ function renderSpine(label, labelConfig) {
     : labelConfig.spineFreeform;
   const usable = label.width - 1.5;
   const textOptions = { fill: labelConfig.spineText, y: 2.5, size: 2.75, weight: "bold", attrs: ' dominant-baseline="middle"' };
+  const sb = spineBleed();
 
   if (label.rotated) {
     const local = { x: 0, y: 0, width: labelSizes.spine.width, height: labelSizes.spine.height };
     const rotatedBox = { x: label.x + label.width - label.height, y: label.y, width: label.height, height: label.width };
     return `${cropMarks(rotatedBox, false, SPINE_CROP_GAP, SPINE_CROP_LEN)}
     <g transform="translate(${label.x + label.width} ${label.y}) rotate(90)">
-      <rect x="${-SPINE_BLEED}" y="${-SPINE_BLEED}" width="${local.width + SPINE_BLEED * 2}" height="${local.height + SPINE_BLEED * 2}" fill="${bg}" />
+      <rect x="${-sb}" y="${-sb}" width="${local.width + sb * 2}" height="${local.height + sb * 2}" fill="${bg}" />
       ${fitText(spineText, labelConfig, { ...textOptions, x: 2, minX: 1.2, right: usable })}
     </g>`;
   }
 
   return `<g>
-    <rect x="${label.x - SPINE_BLEED}" y="${label.y - SPINE_BLEED}" width="${label.width + SPINE_BLEED * 2}" height="${label.height + SPINE_BLEED * 2}" fill="${bg}" />
+    <rect x="${label.x - sb}" y="${label.y - sb}" width="${label.width + sb * 2}" height="${label.height + sb * 2}" fill="${bg}" />
     ${fitText(spineText, labelConfig, { ...textOptions, x: label.x + 2, minX: label.x + 1.2, right: label.x + usable, y: label.y + 2.5 })}
   </g>${cropMarks(label, false, SPINE_CROP_GAP, SPINE_CROP_LEN)}`;
 }
@@ -803,6 +855,8 @@ function syncSheetMode() {
     "selphy-postcard-discs": `Prints two disc labels, each with its own spine, and no case label. Use "Multiple labels from list" to print Label 1 and Label 2, or "Full sheet of this label" for two copies of the same label. 300 dpi: ${pxSize}.`,
     "selphy-postcard-3discs": `Prints three disc labels in a row with their three spines stacked below, and no case label. Use "Multiple labels from list" for Labels 1 to 3, or "Full sheet of this label" for three copies. 300 dpi: ${pxSize}.`,
     "selphy-card": `Prints the disc label and a vertical spine strip for the label selected under Editing label, both at 100% scale with crop marks and nothing cropped. 300 dpi: ${pxSize}.`,
+    "pixcut-sticker": `Prints the case label, disc label and spine for the label selected under Editing label on a Liene PixCut S1 4 x 7 in sticker sheet. Export the PNG, open it in the Liene app and use Separate Cutting: labels print at exact size with no crop marks so the PixCut can kiss-cut each one. 300 dpi: ${pxSize}.`,
+    "pixcut-sticker-discs": `Prints four disc labels with their spines, and no case label, on a Liene PixCut S1 4 x 7 in sticker sheet. Use "Multiple labels from list" for Labels 1 to 4, or "Full sheet of this label" for four copies. Export the PNG, open it in the Liene app and use Separate Cutting: labels print at exact size with no crop marks so the PixCut can kiss-cut each one. 300 dpi: ${pxSize}.`,
   }[activeLayoutName()] || "";
   syncLabelPicker();
 }

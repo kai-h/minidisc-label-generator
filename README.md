@@ -1,6 +1,6 @@
 # MiniDisc Label Generator
 
-A static web app for laying out printable MiniDisc labels on an A4 sheet with crop marks and bleed, or on Canon SELPHY RP-108 postcard (148 x 100 mm) and KC-18IF card sticker (54 x 86 mm) pages at 300 dpi.
+A static web app for laying out printable MiniDisc labels on an A4 sheet with crop marks and bleed, or on Canon SELPHY RP-108 postcard (148 x 100 mm), KC-18IF card sticker (54 x 86 mm) and Liene PixCut S1 sticker (101.6 x 177.8 mm) pages at 300 dpi. PixCut sheets print at exact size with no crop marks: export the PNG, open it in the Liene app and let the PixCut kiss-cut each label.
 This app does not collect any data, and all processing is done in your browser.
 
 ## Launch the web app here:
