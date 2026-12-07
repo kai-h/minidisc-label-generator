@@ -24,8 +24,8 @@ const LAYOUTS = {
   "selphy-postcard-discs": { width: 148, height: 100, copies: 2, usesSheetMode: true, suffix: "-selphy-postcard-discs", scaleCheck: { x: 49, y: 94, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
   "selphy-postcard-3discs": { width: 148, height: 100, copies: 3, usesSheetMode: true, suffix: "-selphy-postcard-3discs", scaleCheck: { x: 80, y: 94, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
   "selphy-card": { width: 54, height: 86, copies: 1, usesSheetMode: false, suffix: "-selphy-kc-18if", scaleCheck: { x: 2, y: 82, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
-  "pixcut-sticker": { width: 101.6, height: 177.8, copies: 1, usesSheetMode: false, suffix: "-pixcut-s1", scaleCheck: null, cropMarks: false, exactCut: true, markStroke: SELPHY_MARK_STROKE },
-  "pixcut-sticker-discs": { width: 101.6, height: 177.8, copies: 4, usesSheetMode: true, suffix: "-pixcut-s1-discs", scaleCheck: null, cropMarks: false, exactCut: true, markStroke: SELPHY_MARK_STROKE },
+  "pixcut-sticker": { width: 101.6, height: 177.8, copies: 1, usesSheetMode: false, suffix: "-pixcut-s1", scaleCheck: null, cropMarks: false, exactCut: true, transparentPng: true, markStroke: SELPHY_MARK_STROKE },
+  "pixcut-sticker-discs": { width: 101.6, height: 177.8, copies: 4, usesSheetMode: true, suffix: "-pixcut-s1-discs", scaleCheck: null, cropMarks: false, exactCut: true, transparentPng: true, markStroke: SELPHY_MARK_STROKE },
 };
 const J_CARD_SCORE_Y = 5;
 const CASE_ROW_GAP = 5;
@@ -827,7 +827,7 @@ function renderSheet() {
       .scale-check text { fill: #68707a; font-family: Inter, sans-serif; font-size: 2.5px; font-weight: 700; }
       text { dominant-baseline: alphabetic; }
     </style>
-    <rect width="${PAGE.width}" height="${PAGE.height}" fill="#fff" />
+    ${PAGE.transparentPng ? "" : `<rect width="${PAGE.width}" height="${PAGE.height}" fill="#fff" />`}
     ${artwork}
     ${renderScaleCheck()}
   </svg>`;
@@ -1111,7 +1111,7 @@ async function downloadPng() {
   renderSheet();
   const svg = sheetHost.querySelector("svg");
   if (!svg) return;
-  const { width, height, suffix } = activeLayout();
+  const { width, height, suffix, transparentPng } = activeLayout();
   const labelConfigs = sheetCopies().map((_, index) => labelForCopy(index));
   const button = document.getElementById("download-png");
   const previousText = button.textContent;
@@ -1129,8 +1129,10 @@ async function downloadPng() {
     canvas.width = mmToPx(width);
     canvas.height = mmToPx(height);
     const context = canvas.getContext("2d");
-    context.fillStyle = "#fff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
+    if (!transparentPng) {
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+    }
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
     const pngBlob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
     const blob = await setPngDpi(pngBlob, SELPHY_DPI);
