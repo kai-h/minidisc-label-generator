@@ -1,6 +1,7 @@
 const PT_TO_MM = 0.352777778;
 const SELPHY_DPI = 300;
-const mmToPx = (mm) => Math.round((mm / 25.4) * SELPHY_DPI);
+const VC500W_DPI = 313;
+const mmToPx = (mm, dpi = SELPHY_DPI) => Math.round((mm / 25.4) * dpi);
 const POSTCARD_MARGIN = 8;
 const POSTCARD_DISC_X = 90;
 const POSTCARD_DISC_COLUMN_CENTRES = [37, 111];
@@ -20,7 +21,11 @@ const LAYOUTS = {
   "selphy-postcard-discs": { width: 148, height: 100, copies: 2, usesSheetMode: true, suffix: "-selphy-postcard-discs", scaleCheck: { x: 49, y: 94, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
   "selphy-postcard-3discs": { width: 148, height: 100, copies: 3, usesSheetMode: true, suffix: "-selphy-postcard-3discs", scaleCheck: { x: 80, y: 94, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
   "selphy-card": { width: 54, height: 86, copies: 1, usesSheetMode: false, suffix: "-selphy-kc-18if", scaleCheck: { x: 2, y: 82, width: 50 }, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
+  // A 50 mm roll leaves no spare width, so bleed and crop marks are shortened to fit the disc and a vertical spine
+  // side by side, and the length is trimmed to the artwork plus its marks. There is no 5 cm scale check, to save media.
+  "brother-vc500w": { width: 50, height: 64, copies: 1, usesSheetMode: false, suffix: "-brother-vc-500w", dpi: VC500W_DPI, top: 3, bleed: 1, spineBleed: 0.5, cropGap: 1, cropLen: 1.5, spineCropGap: 0.5, spineCropLen: 1, cropMarks: true, markStroke: SELPHY_MARK_STROKE },
 };
+const SINGLE_DISC_LAYOUTS = ["selphy-card", "brother-vc500w"];
 const J_CARD_SCORE_Y = 5;
 const CASE_ROW_GAP = 5;
 
@@ -151,6 +156,8 @@ const activeLayoutName = () => controls["sheet-layout"].value;
 const activeLayout = () => LAYOUTS[activeLayoutName()] || LAYOUTS.a4;
 const isSelphy = () => activeLayoutName() !== "a4";
 const activeCount = () => activeLayout().copies ?? Number(controls.copies.value);
+const layoutSetting = (key, fallback) => activeLayout()[key] ?? fallback;
+const layoutDpi = () => layoutSetting("dpi", SELPHY_DPI);
 
 const escapeXml = (value) =>
   String(value)
@@ -357,7 +364,7 @@ function caseHeightFor(labelConfig) {
 }
 
 function sheetCopies(labelConfigs = []) {
-  if (activeLayoutName() === "selphy-card") return [{}];
+  if (SINGLE_DISC_LAYOUTS.includes(activeLayoutName())) return [{}];
   if (activeLayoutName() === "selphy-postcard-3discs") {
     // Three discs in a row with room for each one's crop marks, and the three spines stacked in a column below so
     // they can be cut out one after another.
@@ -420,7 +427,7 @@ function sheetCopies(labelConfigs = []) {
   });
 }
 
-function cropMarks(label, includeChamfer = false, gap = CROP_GAP, length = CROP_LEN) {
+function cropMarks(label, includeChamfer = false, gap = layoutSetting("cropGap", CROP_GAP), length = layoutSetting("cropLen", CROP_LEN)) {
   if (!activeLayout().cropMarks) return "";
   const left = label.x;
   const right = label.x + label.width;
@@ -579,7 +586,8 @@ function renderDisc(label, copyIndex, labelConfig) {
   const bg = labelConfig.discBg;
   const text = labelConfig.discText;
   const layout = labelConfig.discLayout;
-  let body = `<rect x="${label.x - BLEED}" y="${label.y - BLEED}" width="${label.width + BLEED * 2}" height="${label.height + BLEED * 2}" fill="${bg}" />
+  const bleed = layoutSetting("bleed", BLEED);
+  let body = `<rect x="${label.x - bleed}" y="${label.y - bleed}" width="${label.width + bleed * 2}" height="${label.height + bleed * 2}" fill="${bg}" />
     <path d="${path}" fill="${bg}" />`;
 
   if (layout === "full") {
@@ -685,21 +693,24 @@ function renderSpine(label, labelConfig) {
     : labelConfig.spineFreeform;
   const usable = label.width - 1.5;
   const textOptions = { fill: labelConfig.spineText, y: 2.5, size: 2.75, weight: "bold", attrs: ' dominant-baseline="middle"' };
+  const spineBleed = layoutSetting("spineBleed", SPINE_BLEED);
+  const spineGap = layoutSetting("spineCropGap", SPINE_CROP_GAP);
+  const spineLen = layoutSetting("spineCropLen", SPINE_CROP_LEN);
 
   if (label.rotated) {
     const local = { x: 0, y: 0, width: labelSizes.spine.width, height: labelSizes.spine.height };
     const rotatedBox = { x: label.x + label.width - label.height, y: label.y, width: label.height, height: label.width };
-    return `${cropMarks(rotatedBox, false, SPINE_CROP_GAP, SPINE_CROP_LEN)}
+    return `${cropMarks(rotatedBox, false, spineGap, spineLen)}
     <g transform="translate(${label.x + label.width} ${label.y}) rotate(90)">
-      <rect x="${-SPINE_BLEED}" y="${-SPINE_BLEED}" width="${local.width + SPINE_BLEED * 2}" height="${local.height + SPINE_BLEED * 2}" fill="${bg}" />
+      <rect x="${-spineBleed}" y="${-spineBleed}" width="${local.width + spineBleed * 2}" height="${local.height + spineBleed * 2}" fill="${bg}" />
       ${fitText(spineText, labelConfig, { ...textOptions, x: 2, minX: 1.2, right: usable })}
     </g>`;
   }
 
   return `<g>
-    <rect x="${label.x - SPINE_BLEED}" y="${label.y - SPINE_BLEED}" width="${label.width + SPINE_BLEED * 2}" height="${label.height + SPINE_BLEED * 2}" fill="${bg}" />
+    <rect x="${label.x - spineBleed}" y="${label.y - spineBleed}" width="${label.width + spineBleed * 2}" height="${label.height + spineBleed * 2}" fill="${bg}" />
     ${fitText(spineText, labelConfig, { ...textOptions, x: label.x + 2, minX: label.x + 1.2, right: label.x + usable, y: label.y + 2.5 })}
-  </g>${cropMarks(label, false, SPINE_CROP_GAP, SPINE_CROP_LEN)}`;
+  </g>${cropMarks(label, false, spineGap, spineLen)}`;
 }
 
 function renderScaleCheck() {
@@ -726,13 +737,13 @@ function renderScaleCheck() {
 function renderCardContents(labelConfig) {
   const { disc, spine } = labelSizes;
   const { width, height } = activeLayout();
-  const discMarks = CROP_GAP + CROP_LEN;
-  const spineMarks = SPINE_CROP_GAP + SPINE_CROP_LEN;
+  const discMarks = layoutSetting("cropGap", CROP_GAP) + layoutSetting("cropLen", CROP_LEN);
+  const spineMarks = layoutSetting("spineCropGap", SPINE_CROP_GAP) + layoutSetting("spineCropLen", SPINE_CROP_LEN);
   const gap = discMarks + spineMarks;
   const spare = width - (discMarks + disc.width + gap + spine.height + spineMarks);
   const left = discMarks + spare / 2;
   const blockHeight = Math.max(disc.height, spine.width);
-  const top = (height - blockHeight) / 2;
+  const top = layoutSetting("top", (height - blockHeight) / 2);
   // Both parts share the same top edge so their top crop marks line up.
   const discLabel = labelAt("disc", left, top);
   const spineRight = left + disc.width + gap + spine.height;
@@ -757,7 +768,7 @@ function renderSheet() {
   const labelConfigs = Array.from({ length: count }, (_, index) => labelForCopy(index));
   const copies = sheetCopies(labelConfigs);
   let artwork;
-  if (activeLayoutName() === "selphy-card") {
+  if (SINGLE_DISC_LAYOUTS.includes(activeLayoutName())) {
     artwork = renderCardContents(labelConfigs[0]);
   } else {
     const cases = copies.map((copy, index) => (copy.case ? renderCase(copy.case, index, labelConfigs[index]) : "")).join("");
@@ -795,7 +806,9 @@ function syncSheetMode() {
   document.getElementById("preview-scale").textContent = selphy
     ? `100% print scale, ${width} x ${height} mm`
     : "100% print scale on A4";
-  const pxSize = `${mmToPx(width)} x ${mmToPx(height)} px`;
+  const dpi = layoutDpi();
+  document.getElementById("download-png").textContent = `Export PNG (${dpi} dpi)`;
+  const pxSize = `${mmToPx(width, dpi)} x ${mmToPx(height, dpi)} px`;
   const hint = document.getElementById("layout-hint");
   hint.classList.toggle("hidden", !selphy);
   hint.textContent = {
@@ -803,6 +816,7 @@ function syncSheetMode() {
     "selphy-postcard-discs": `Prints two disc labels, each with its own spine, and no case label. Use "Multiple labels from list" to print Label 1 and Label 2, or "Full sheet of this label" for two copies of the same label. 300 dpi: ${pxSize}.`,
     "selphy-postcard-3discs": `Prints three disc labels in a row with their three spines stacked below, and no case label. Use "Multiple labels from list" for Labels 1 to 3, or "Full sheet of this label" for three copies. 300 dpi: ${pxSize}.`,
     "selphy-card": `Prints the disc label and a vertical spine strip for the label selected under Editing label, both at 100% scale with crop marks and nothing cropped. 300 dpi: ${pxSize}.`,
+    "brother-vc500w": `Prints the disc label with a vertical spine strip beside it for the label selected under Editing label, on a 50 mm wide roll with shortened bleed and crop marks to save media. The page is only as long as the artwork. ${dpi} dpi: ${pxSize}.`,
   }[activeLayoutName()] || "";
   syncLabelPicker();
 }
@@ -1072,14 +1086,15 @@ async function downloadPng() {
     const image = await loadImage(svgUrl);
     URL.revokeObjectURL(svgUrl);
     const canvas = document.createElement("canvas");
-    canvas.width = mmToPx(width);
-    canvas.height = mmToPx(height);
+    const dpi = layoutDpi();
+    canvas.width = mmToPx(width, dpi);
+    canvas.height = mmToPx(height, dpi);
     const context = canvas.getContext("2d");
     context.fillStyle = "#fff";
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
     const pngBlob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-    const blob = await setPngDpi(pngBlob, SELPHY_DPI);
+    const blob = await setPngDpi(pngBlob, dpi);
     downloadBlob(`minidisc-labels${suffix}.png`, blob);
   } catch (error) {
     console.error(error);
